@@ -387,6 +387,12 @@
       return [...new Set(dates)].sort();
     }
 
+    function isAssented(bill, refDateStr) {
+      if (bill.currentStage?.stageId !== 11) return false;
+      const raDateStr = getSittingDates(bill).at(-1);
+      return Boolean(raDateStr && raDateStr < refDateStr);
+    }
+
     function classifyBill(bill, refDate) {
       if (bill.billWithdrawn || bill.isDefeated || bill.currentStage === null) {
         return null;
@@ -403,19 +409,10 @@
 
       // Royal Assent (stageId 11): awaiting assent (no date or upcoming) or assented within RA_MAX_AGE_DAYS
       if (stageId === 11 && VALID_HOUSES.has(origHouse) && stageHouse === 'Unassigned') {
-        const sittings = getSittingDates(bill);
-        if (!bill.isAct) {
-          if (sittings.length === 0) return 'RA';
-          const raDate = parseDate(sittings.at(-1));
-          if (raDate && raDate.getTime() >= refDate.getTime()) return 'RA';
-        } else {
-          const raDate = parseDate(sittings.at(-1));
-          if (raDate) {
-            const diffDays = Math.round((refDate.getTime() - raDate.getTime()) / MS_PER_DAY);
-            if (diffDays > RA_MAX_AGE_DAYS) return null;
-            if (diffDays >= 0) return 'RA';
-          }
-        }
+        const raDate = parseDate(getSittingDates(bill).at(-1));
+        if (!raDate) return 'RA';
+        const diffDays = Math.round((refDate.getTime() - raDate.getTime()) / MS_PER_DAY);
+        return diffDays > RA_MAX_AGE_DAYS ? null : 'RA';
       }
 
       if (VALID_HOUSES.has(origHouse) && VALID_HOUSES.has(stageHouse)) {
@@ -454,15 +451,9 @@
 
     function compareBills(a, b, refDateStr, colKey) {
       if (colKey === 'RA') {
-        const actCmp = Number(Boolean(a.isAct)) - Number(Boolean(b.isAct));
-        if (actCmp !== 0) return actCmp;
-        if (a.isAct) {
-          const dateA = getSittingDates(a).at(-1) || '';
-          const dateB = getSittingDates(b).at(-1) || '';
-          return dateB.localeCompare(dateA)
-            || collator.compare(formatBillTitle(a), formatBillTitle(b))
-            || (a.billId - b.billId);
-        }
+        const assentedA = isAssented(a, refDateStr);
+        const assentedB = isAssented(b, refDateStr);
+        if (assentedA !== assentedB) return Number(assentedA) - Number(assentedB);
       }
 
       const metaA = getBillSortMeta(a, refDateStr);
@@ -556,9 +547,9 @@
     }
 
     function createBillCard(bill, colKey, refDateStr) {
-      const isAssented = colKey === 'RA' && bill.isAct;
+      const billAssented = colKey === 'RA' && isAssented(bill, refDateStr);
       const cardVariant = colKey === 'UNKNOWN' ? 'unknown'
-        : isAssented ? 'ra'
+        : billAssented ? 'ra'
           : bill.originatingHouse === 'Commons' ? 'commons'
             : bill.originatingHouse === 'Lords' ? 'lords'
               : 'unknown';
@@ -590,7 +581,7 @@
         const stage = bill.currentStage;
         const stageLabel = stage ? `#${stage.stageId} ${stage.abbreviation || stage.description || ''}`.trim() : 'no stage';
         metaLines.push(`${bill.originatingHouse || '?'} → ${bill.currentHouse || '?'} · ${stageLabel}`);
-      } else if (isAssented) {
+      } else if (billAssented) {
         metaLines.push(`Assented ${formatShortDate(getSittingDates(bill).at(-1), refYear)}`);
       } else if (sortMeta.tier === 1) {
         metaLines.push(`Next: ${formatShortDate(sortMeta.dateKey, refYear)}`);
@@ -610,7 +601,7 @@
 
       metaLines.forEach((text, i) => {
         const metaDiv = document.createElement('div');
-        metaDiv.className = i === 0 && sortMeta.tier === 1 && !isAssented && colKey !== 'UNKNOWN'
+        metaDiv.className = i === 0 && sortMeta.tier === 1 && !billAssented && colKey !== 'UNKNOWN'
           ? 'bill-meta bill-meta-upcoming'
           : 'bill-meta';
 
